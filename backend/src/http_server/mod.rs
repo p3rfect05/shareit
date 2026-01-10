@@ -39,7 +39,7 @@ pub async fn get_app(cfg: Config) -> Router {
         .route("/file/upload", post(upload_file))
         .route("/file", get(list_files))
         .route_service("/", get_service(ServeFile::new(index_file)))
-        .nest_service("/", ServeDir::new(static_dir))
+        .fallback_service(ServeDir::new(static_dir))
         .layer(DefaultBodyLimit::disable())
         .layer(RequestBodyLimitLayer::new(
             250 * 1024 * 1024, /* 250mb */

@@ -4,11 +4,15 @@ build_wasm:
              --out-dir frontend/static/pkg \
              --no-typescript \
              target/wasm32-unknown-unknown/release/frontend.wasm
-build_frontend:
+build_front:
 	cargo build -p frontend --target wasm32-unknown-unknown --release && make build_wasm
 
-build_backend:
-	cargo build -p backend
+build_back:
+	cargo build --release -p backend
+build:
+	make build_front && make build_back
+run:
+	./target/release/backend $(folder)
 
 
 
