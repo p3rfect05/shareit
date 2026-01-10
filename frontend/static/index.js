@@ -7,6 +7,7 @@ const uploadBtn = document.getElementById("upload-btn");
 const selectedListEl = document.getElementById("selected-list");
 const uploadStatusEl = document.getElementById("upload-status");
 let isLoading = false;
+let selectedFiles = [];
 
 function formatSize(bytes) {
     if (!Number.isFinite(bytes)) return "-";
@@ -95,7 +96,7 @@ function renderSelected(files) {
     const list = document.createElement("div");
     list.className = "list-group";
 
-    Array.from(files).forEach((file) => {
+    files.forEach((file) => {
         const row = document.createElement("div");
         row.className = "list-group-item d-flex align-items-center justify-content-between gap-3";
         row.innerHTML = `
@@ -128,30 +129,41 @@ async function loadFiles() {
 
 async function main() {
     await init();
-    renderSelected(inputEl.files);
+    renderSelected(selectedFiles);
     await loadFiles();
 
     inputEl.addEventListener("change", () => {
-        renderSelected(inputEl.files);
+        const files = Array.from(inputEl.files || []);
+        const existing = new Set(
+            selectedFiles.map((file) => `${file.name}|${file.size}|${file.lastModified}`)
+        );
+        files.forEach((file) => {
+            const key = `${file.name}|${file.size}|${file.lastModified}`;
+            if (!existing.has(key)) {
+                selectedFiles.push(file);
+                existing.add(key);
+            }
+        });
+        renderSelected(selectedFiles);
+        inputEl.value = "";
     });
 
     uploadBtn.addEventListener("click", async () => {
-        const files = inputEl.files;
-        if (!files || files.length === 0) {
+        if (!selectedFiles || selectedFiles.length === 0) {
             uploadStatusEl.textContent = "Please select at least one file.";
             return;
         }
 
         uploadBtn.disabled = true;
-        uploadStatusEl.textContent = `Uploading ${files.length} file(s)...`;
+        uploadStatusEl.textContent = `Uploading ${selectedFiles.length} file(s)...`;
 
         try {
-            for (const file of files) {
+            for (const file of selectedFiles) {
                 await post_file(file);
             }
             uploadStatusEl.textContent = "Upload complete.";
-            inputEl.value = "";
-            renderSelected(inputEl.files);
+            selectedFiles = [];
+            renderSelected(selectedFiles);
             await loadFiles();
         } catch (e) {
             console.error("upload error:", e);
