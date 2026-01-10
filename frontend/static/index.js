@@ -1,7 +1,12 @@
-import init, { get_files } from "pkg/frontend";
+import init, { get_files, post_file } from "./pkg/frontend.js";
 
 const listEl = document.getElementById("list");
 const emptyEl = document.getElementById("empty");
+const inputEl = document.getElementById("file-input");
+const uploadBtn = document.getElementById("upload-btn");
+const selectedListEl = document.getElementById("selected-list");
+const uploadStatusEl = document.getElementById("upload-status");
+let isLoading = false;
 
 function formatSize(bytes) {
     if (!Number.isFinite(bytes)) return "-";
@@ -16,6 +21,12 @@ function formatSize(bytes) {
 }
 
 function render(items) {
+    const openNames = new Set(
+        Array.from(listEl.querySelectorAll(".collapse.show"))
+            .map((el) => el.closest("[data-file-name]")?.dataset.fileName)
+            .filter(Boolean)
+    );
+
     listEl.innerHTML = "";
 
     if (!Array.isArray(items) || items.length === 0) {
@@ -34,6 +45,7 @@ function render(items) {
 
         const wrapper = document.createElement("div");
         wrapper.className = "file-item bg-white shadow-sm";
+        wrapper.dataset.fileName = name;
         wrapper.innerHTML = `
             <div class="d-flex flex-column flex-md-row align-items-start align-items-md-center justify-content-between p-3 gap-3">
                 <div class="d-flex flex-column gap-1">
@@ -62,12 +74,46 @@ function render(items) {
                 height: 160,
             });
         }
+
+        if (openNames.has(name)) {
+            const collapseEl = wrapper.querySelector(`#${collapseId}`);
+            if (collapseEl && window.bootstrap?.Collapse) {
+                const instance = window.bootstrap.Collapse.getOrCreateInstance(collapseEl, { toggle: false });
+                instance.show();
+            }
+        }
     });
 }
 
-async function main() {
-    await init();
+function renderSelected(files) {
+    selectedListEl.innerHTML = "";
+    if (!files || files.length === 0) {
+        selectedListEl.innerHTML = '<div class="text-muted small">No files selected.</div>';
+        return;
+    }
 
+    const list = document.createElement("div");
+    list.className = "list-group";
+
+    Array.from(files).forEach((file) => {
+        const row = document.createElement("div");
+        row.className = "list-group-item d-flex align-items-center justify-content-between gap-3";
+        row.innerHTML = `
+            <div class="d-flex align-items-center gap-2">
+                <span class="badge text-bg-light border">FILE</span>
+                <div class="text-truncate">${file.name}</div>
+            </div>
+            <div class="text-muted small">${formatSize(file.size)}</div>
+        `;
+        list.appendChild(row);
+    });
+
+    selectedListEl.appendChild(list);
+}
+
+async function loadFiles() {
+    if (isLoading) return;
+    isLoading = true;
     try {
         const items = await get_files();
         render(items);
@@ -75,7 +121,46 @@ async function main() {
         console.error("show_files error:", e);
         emptyEl.classList.remove("d-none");
         emptyEl.textContent = "Failed to load files.";
+    } finally {
+        isLoading = false;
     }
+}
+
+async function main() {
+    await init();
+    renderSelected(inputEl.files);
+    await loadFiles();
+
+    inputEl.addEventListener("change", () => {
+        renderSelected(inputEl.files);
+    });
+
+    uploadBtn.addEventListener("click", async () => {
+        const files = inputEl.files;
+        if (!files || files.length === 0) {
+            uploadStatusEl.textContent = "Please select at least one file.";
+            return;
+        }
+
+        uploadBtn.disabled = true;
+        uploadStatusEl.textContent = `Uploading ${files.length} file(s)...`;
+
+        try {
+            for (const file of files) {
+                await post_file(file);
+            }
+            uploadStatusEl.textContent = "Upload complete.";
+            inputEl.value = "";
+            renderSelected(inputEl.files);
+            await loadFiles();
+        } catch (e) {
+            console.error("upload error:", e);
+            uploadStatusEl.textContent = "Upload failed.";
+        } finally {
+            uploadBtn.disabled = false;
+        }
+    });
+
 }
 
 main();
