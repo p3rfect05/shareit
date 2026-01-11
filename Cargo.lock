@@ -149,6 +149,7 @@ dependencies = [
  "axum",
  "chrono",
  "clap",
+ "futures-core",
  "futures-util",
  "rand",
  "sanitize-filename",

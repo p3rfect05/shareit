@@ -19,6 +19,8 @@ use sanitize_filename::sanitize;
 use serde::{Serialize};
 use tokio::process::Command;
 use rand::Rng;
+use tokio::fs::File;
+use tokio_util::io::ReaderStream;
 
 const TMP_FILE_PREFIX: &str = ".tmp_";
 
@@ -37,10 +39,9 @@ pub async fn get_app(cfg: Config) -> Router {
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../frontend/static/index.html");
 
     Router::new()
-        .route("/file/{id}", get(download_file))
         .route("/file/upload", post(upload_file))
         .route("/file", get(list_files))
-        .route("/file/files/{token}", get(download_files_by_token_zip))
+        .route("/file/files/{token}", get(download_files_by_token))
         .route("/get_download_token", post(get_download_token))
         .route_service("/", get_service(ServeFile::new(index_file)))
         .fallback_service(ServeDir::new(static_dir))
@@ -114,38 +115,6 @@ async fn list_files(
     Json(res).into_response()
 }
 
-async fn download_file(
-    State(state): State<AppState>,
-    Path(name): Path<String>
-) -> Result<Response, Response> {
-    let name = safe_filename(&name)
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())?;
-
-    {
-        let index = state.index.read().await;
-
-        if !index.contains_key(&name) {
-            return Err(StatusCode::NOT_FOUND.into_response())
-        }
-    }
-
-    let path = state.root.join(&name);
-
-    let file = fs::File::open(&path).await
-        .map_err(|_| StatusCode::NOT_FOUND.into_response())?;
-
-    let stream = tokio_util::io::ReaderStream::new(file);
-    let body = axum::body::Body::from_stream(stream);
-
-    let mut headers = HeaderMap::new();
-    headers.insert(
-        header::CONTENT_DISPOSITION,
-        HeaderValue::from_str(&format!("attachment; filename=\"{}\"", name)).unwrap(),
-    );
-
-    Ok((StatusCode::OK, headers, body).into_response())
-}
-
 
 async fn upload_file(
     State(state): State<AppState>,
@@ -216,10 +185,16 @@ async fn get_download_token(
     State(state): State<AppState>,
     Json(files): Json<Vec<String>>
 ) -> Result<String, Response> {
+    if files.len() == 0{
+        return Err(StatusCode::NOT_FOUND.into_response())
+    }
+
     let index = state.index.read().await;
 
-    for file in files.iter() {
-        if !index.contains_key(file) {
+    for file in files.iter().map(|item| safe_filename(item)) {
+        let file = file.map_err(|_| {StatusCode::NOT_FOUND.into_response()})?;
+
+        if !index.contains_key(&file) {
             return Err(StatusCode::NOT_FOUND.into_response())
         }
     }
@@ -233,7 +208,49 @@ async fn get_download_token(
 }
 
 
-async fn download_files_by_token_zip(
+async fn get_single_file_stream(file: &str, root: Arc<PathBuf>) -> Result<ReaderStream<File>> {
+    let path = root.join(file);
+
+    let file = File::open(&path).await?;
+
+    let stream = ReaderStream::new(file);
+
+    Ok(stream)
+}
+
+async fn get_zip_file_stream(files: Vec<String>, root: Arc<PathBuf>) -> Result<ReaderStream<File>>  {
+    let tempdir = tempfile::tempdir()?;
+
+    let zip_path = tempdir.path().join("shareit.zip");
+
+    let mut cmd = Command::new("zip");
+    cmd.current_dir(&*root)
+        .arg("-r")
+        .arg(&zip_path);
+
+    for file in files {
+        cmd.arg(file);
+    }
+
+    let status = cmd.status().await?;
+
+    if !status.success() {
+        return Err(anyhow!("could not zip"))
+    }
+
+    let file = File::open(&zip_path).await?;
+
+    let stream = ReaderStream::new(file);
+
+    let stream = stream.map(move |chunk| {
+        _ = &tempdir;
+        chunk
+    });
+
+    Ok(stream)
+}
+
+async fn download_files_by_token(
     State(state): State<AppState>,
     Path(token): Path<String>
 ) -> Result<Response, Response> {
@@ -247,45 +264,15 @@ async fn download_files_by_token_zip(
         )?;
     }
 
-    {
-        let index = state.index.read().await;
-        for file in files.iter() {
-            if !index.contains_key(file) {
-                return Err(StatusCode::NOT_FOUND.into_response())
-            }
-        }
+    let stream;
+
+    if files.len() == 1 {
+        stream = get_single_file_stream(&files[0], state.root).await
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())?;
+    } else {
+        stream = get_zip_file_stream(files, state.root).await
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())?;
     }
-
-    let tempdir = tempfile::tempdir()
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response())?;
-
-    let zip_path = tempdir.path().join("shareit.zip");
-
-    let mut cmd = Command::new("zip");
-    cmd.current_dir(&*state.root)
-        .arg("-r")
-        .arg(&zip_path);
-
-    for file in &files {
-        cmd.arg(file);
-    }
-
-    let status = cmd.status().await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response())?;
-
-    if !status.success() {
-        return Err((StatusCode::INTERNAL_SERVER_ERROR, "could not zip").into_response())
-    }
-
-    let file = fs::File::open(&zip_path).await
-        .map_err(|_| StatusCode::NOT_FOUND.into_response())?;
-
-    let stream = tokio_util::io::ReaderStream::new(file);
-
-    let stream = stream.map(move |chunk| {
-        _ = &tempdir;
-        chunk
-    });
 
     let body = axum::body::Body::from_stream(stream);
 
