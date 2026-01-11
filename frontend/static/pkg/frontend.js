@@ -214,8 +214,8 @@ function wasm_bindgen__convert__closures_____invoke__h1915fbff51f54110(arg0, arg
 /**
  * @returns {Promise<any>}
  */
-export function get_files() {
-    const ret = wasm.get_files();
+export function list_files() {
+    const ret = wasm.list_files();
     return ret;
 }
 

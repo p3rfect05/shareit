@@ -59,7 +59,26 @@
         </div>
     </div>
 
-    <div id="download-all" class="d-grid gap-3 mb-3"></div>
+    <div class="file-item bg-white shadow-sm mb-3" id="download-controls">
+        <div class="d-flex flex-column flex-md-row align-items-start align-items-md-center justify-content-between p-3 gap-3">
+            <div class="d-flex flex-column gap-1">
+                <div class="d-flex align-items-center gap-2">
+                    <input class="form-check-input" type="checkbox" id="select-all">
+                    <label class="form-check-label fw-semibold" for="select-all">Select all</label>
+                </div>
+                <div class="file-meta">
+                    <span id="total-count">0</span> files &middot; Size: <span id="total-size">-</span>
+                    &middot; Selected: <span id="selected-count">0</span> &middot; Size: <span id="selected-size">-</span>
+                </div>
+            </div>
+            <button class="btn btn-primary btn-sm" id="download-selected" type="button" disabled>Download selected</button>
+        </div>
+        <div id="selected-qr" class="collapse border-top">
+            <div class="qr-box d-flex flex-column align-items-center gap-2">
+                <div class="qr-target"></div>
+            </div>
+        </div>
+    </div>
     <div id="list" class="d-grid gap-3"></div>
     <div id="empty" class="text-muted d-none">No files found.</div>
 </div>

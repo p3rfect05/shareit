@@ -16,8 +16,9 @@ use tokio::fs;
 use anyhow::{anyhow, Result};
 use tokio::io::AsyncWriteExt;
 use sanitize_filename::sanitize;
-use serde::Serialize;
+use serde::{Serialize};
 use tokio::process::Command;
+use rand::Rng;
 
 const TMP_FILE_PREFIX: &str = ".tmp_";
 
@@ -39,7 +40,8 @@ pub async fn get_app(cfg: Config) -> Router {
         .route("/file/{id}", get(download_file))
         .route("/file/upload", post(upload_file))
         .route("/file", get(list_files))
-        .route("/file/files", post(download_files_zip))
+        .route("/file/files/{token}", get(download_files_by_token_zip))
+        .route("/get_download_token", post(get_download_token))
         .route_service("/", get_service(ServeFile::new(index_file)))
         .fallback_service(ServeDir::new(static_dir))
         .layer(DefaultBodyLimit::disable())
@@ -58,6 +60,7 @@ struct Entry {
 struct AppState {
     root: Arc<PathBuf>,
     index: Arc<RwLock<HashMap<String, Entry>>>,
+    files_by_token: Arc<RwLock<HashMap<String, Vec<String>>>>
 }
 
 impl AppState {
@@ -74,7 +77,8 @@ impl AppState {
 
         Self {
             root: Arc::new(PathBuf::from(cfg.root)),
-            index
+            index,
+            files_by_token: Arc::new(RwLock::new(HashMap::new()))
         }
     }
 }
@@ -196,14 +200,57 @@ async fn upload_file(
     Err((StatusCode::BAD_REQUEST, "no file").into_response())
 }
 
-async fn download_files_zip(
+
+fn random_token(len: usize) -> String {
+    const CHARSET: &[u8] = b"abcdefghijklmnopqrstuvwxyz0123456789";
+    let mut rng = rand::rng();
+
+    (0..len)
+        .map(|_| {
+            let idx = rng.random_range(0..CHARSET.len());
+            CHARSET[idx] as char
+        })
+        .collect()
+}
+async fn get_download_token(
     State(state): State<AppState>,
-    Json(items): Json<Vec<String>>
+    Json(files): Json<Vec<String>>
+) -> Result<String, Response> {
+    let index = state.index.read().await;
+
+    for file in files.iter() {
+        if !index.contains_key(file) {
+            return Err(StatusCode::NOT_FOUND.into_response())
+        }
+    }
+
+    let mut files_by_tokens = state.files_by_token.write().await;
+
+    let token = random_token(10);
+    files_by_tokens.insert(token.clone(), files);
+
+    Ok(token)
+}
+
+
+async fn download_files_by_token_zip(
+    State(state): State<AppState>,
+    Path(token): Path<String>
 ) -> Result<Response, Response> {
+    let files;
+
+    {
+        let mut files_by_tokens = state.files_by_token.write().await;
+
+        files = files_by_tokens.remove(&token).ok_or(
+            StatusCode::NOT_FOUND.into_response()
+        )?;
+    }
+
     {
         let index = state.index.read().await;
-        for item in items.iter() {
-            if !index.contains_key(item) {
+        for file in files.iter() {
+            if !index.contains_key(file) {
                 return Err(StatusCode::NOT_FOUND.into_response())
             }
         }
@@ -214,15 +261,17 @@ async fn download_files_zip(
 
     let zip_path = tempdir.path().join("shareit.zip");
 
-    let status = Command::new("zip")
-        .current_dir(&*state.root)
+    let mut cmd = Command::new("zip");
+    cmd.current_dir(&*state.root)
         .arg("-r")
-        .arg(&zip_path)
-        .arg(items.join(" "))
-        .status()
-        .await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response())?;
+        .arg(&zip_path);
 
+    for file in &files {
+        cmd.arg(file);
+    }
+
+    let status = cmd.status().await
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response())?;
 
     if !status.success() {
         return Err((StatusCode::INTERNAL_SERVER_ERROR, "could not zip").into_response())

@@ -1,7 +1,15 @@
-import init, { get_files, post_file } from "./pkg/frontend.js";
+import init, { list_files, post_file } from "./pkg/frontend.js";
 
 const listEl = document.getElementById("list");
-const downloadAllEl = document.getElementById("download-all");
+const selectAllEl = document.getElementById("select-all");
+const totalCountEl = document.getElementById("total-count");
+const totalSizeEl = document.getElementById("total-size");
+const selectedCountEl = document.getElementById("selected-count");
+const selectedSizeEl = document.getElementById("selected-size");
+const downloadSelectedBtn = document.getElementById("download-selected");
+const selectedQrCollapseEl = document.getElementById("selected-qr");
+const selectedQrTargetEl = selectedQrCollapseEl?.querySelector(".qr-target");
+const selectedLinkEl = document.getElementById("selected-link");
 const emptyEl = document.getElementById("empty");
 const inputEl = document.getElementById("file-input");
 const uploadBtn = document.getElementById("upload-btn");
@@ -9,6 +17,8 @@ const selectedListEl = document.getElementById("selected-list");
 const uploadStatusEl = document.getElementById("upload-status");
 let isLoading = false;
 let selectedFiles = [];
+let selectedNames = new Set();
+let currentItems = [];
 const DOWNLOAD_HOST = "alexander.local";
 
 function buildDownloadUrl(path) {
@@ -18,6 +28,55 @@ function buildDownloadUrl(path) {
     base.search = "";
     base.hash = "";
     return base.toString();
+}
+
+async function fetchDownloadToken(selected) {
+    const files = selected.map((item) => item.file_name || "unnamed");
+    const response = await fetch(buildDownloadUrl("/get_download_token"), {
+        method: "POST",
+        headers: {
+            "Content-Type": "application/json",
+        },
+        body: JSON.stringify(files),
+    });
+
+    if (!response.ok) {
+        throw new Error(`Token request failed: ${response.status}`);
+    }
+
+    const token = (await response.text()).trim();
+    if (!token) {
+        throw new Error("Empty token received");
+    }
+    return token;
+}
+
+function showSelectionQr(url) {
+    if (selectedLinkEl) {
+        selectedLinkEl.href = url;
+    }
+    console.log("qr", url)
+    if (selectedQrTargetEl && window.QRCode) {
+        selectedQrTargetEl.innerHTML = "";
+        try {
+            new QRCode(selectedQrTargetEl, {
+                text: url,
+                width: 160,
+                height: 160,
+            });
+        } catch (err) {
+            selectedQrTargetEl.textContent = "QR code too large.";
+            console.error("qr error:", err);
+        }
+    }
+    if (selectedQrCollapseEl) {
+        if (window.bootstrap?.Collapse) {
+            const instance = window.bootstrap.Collapse.getOrCreateInstance(selectedQrCollapseEl, { toggle: false });
+            instance.show();
+        } else {
+            selectedQrCollapseEl.classList.add("show");
+        }
+    }
 }
 
 function formatSize(bytes) {
@@ -40,59 +99,26 @@ function render(items) {
     );
 
     listEl.innerHTML = "";
-    downloadAllEl.innerHTML = "";
 
     if (!Array.isArray(items) || items.length === 0) {
         emptyEl.classList.remove("d-none");
+        currentItems = [];
+        selectedNames = new Set();
+        totalCountEl.textContent = "0";
+        totalSizeEl.textContent = "-";
+        updateSelectionSummary([]);
         return;
     }
 
     emptyEl.classList.add("d-none");
+    currentItems = items;
+    const validNames = new Set(items.map((item) => item.file_name || "unnamed"));
+    selectedNames = new Set(Array.from(selectedNames).filter((name) => validNames.has(name)));
 
-    const allWrapper = document.createElement("div");
-    const allName = `Download all files (${items.length})`;
-    const allPath = "/file/files";
-    const allUrl = buildDownloadUrl(allPath);
-    const allCollapseId = "qr-all-files";
     const totalSize = items.reduce((sum, item) => sum + (Number(item.size) || 0), 0);
     const totalSizeLabel = formatSize(totalSize);
-    allWrapper.className = "file-item bg-white shadow-sm";
-    allWrapper.dataset.fileName = "__all__";
-    allWrapper.innerHTML = `
-        <div class="d-flex flex-column flex-md-row align-items-start align-items-md-center justify-content-between p-3 gap-3">
-            <div class="d-flex flex-column gap-1">
-                <a class="file-name text-decoration-none" href="${allUrl}" download>${allName}</a>
-                <div class="file-meta">Size: ~${totalSizeLabel} &middot; Zip archive of the shared folder.</div>
-            </div>
-            <button class="btn btn-outline-secondary btn-sm" type="button" data-bs-toggle="collapse" data-bs-target="#${allCollapseId}" aria-expanded="false" aria-controls="${allCollapseId}">
-                QR code
-            </button>
-        </div>
-        <div id="${allCollapseId}" class="collapse border-top">
-            <div class="qr-box d-flex flex-column align-items-center gap-2">
-                <div class="qr-target"></div>
-            </div>
-        </div>
-    `;
-
-    downloadAllEl.appendChild(allWrapper);
-
-    const allQrTarget = allWrapper.querySelector(".qr-target");
-    if (window.QRCode && allQrTarget) {
-        new QRCode(allQrTarget, {
-            text: allUrl,
-            width: 160,
-            height: 160,
-        });
-    }
-
-    if (openNames.has("__all__")) {
-        const collapseEl = allWrapper.querySelector(`#${allCollapseId}`);
-        if (collapseEl && window.bootstrap?.Collapse) {
-            const instance = window.bootstrap.Collapse.getOrCreateInstance(collapseEl, { toggle: false });
-            instance.show();
-        }
-    }
+    totalCountEl.textContent = items.length;
+    totalSizeEl.textContent = `~${totalSizeLabel}`;
 
     items.forEach((item, idx) => {
         const name = item.file_name || "unnamed";
@@ -107,9 +133,12 @@ function render(items) {
         wrapper.dataset.fileName = name;
         wrapper.innerHTML = `
             <div class="d-flex flex-column flex-md-row align-items-start align-items-md-center justify-content-between p-3 gap-3">
-                <div class="d-flex flex-column gap-1">
-                    <a class="file-name text-decoration-none" href="${url}" download>${name}</a>
-                    <div class="file-meta">Size: ${size} &middot; Added: ${modified}</div>
+                <div class="d-flex align-items-start gap-3">
+                    <input class="form-check-input mt-1 file-check" type="checkbox" data-file-name="${name}">
+                    <div class="d-flex flex-column gap-1">
+                        <a class="file-name text-decoration-none" href="${url}" download>${name}</a>
+                        <div class="file-meta">Size: ${size} &middot; Added: ${modified}</div>
+                    </div>
                 </div>
                 <button class="btn btn-outline-secondary btn-sm" type="button" data-bs-toggle="collapse" data-bs-target="#${collapseId}" aria-expanded="false" aria-controls="${collapseId}">
                     QR code
@@ -123,6 +152,19 @@ function render(items) {
         `;
 
         listEl.appendChild(wrapper);
+
+        const checkbox = wrapper.querySelector(".file-check");
+        if (checkbox) {
+            checkbox.checked = selectedNames.has(name);
+            checkbox.addEventListener("change", () => {
+                if (checkbox.checked) {
+                    selectedNames.add(name);
+                } else {
+                    selectedNames.delete(name);
+                }
+                updateSelectionSummary(currentItems);
+            });
+        }
 
         const qrTarget = wrapper.querySelector(".qr-target");
         if (window.QRCode && qrTarget) {
@@ -141,6 +183,32 @@ function render(items) {
             }
         }
     });
+
+    updateSelectionSummary(items);
+}
+
+function getSelectedItems(items) {
+    if (!Array.isArray(items)) return [];
+    return items.filter((item) => selectedNames.has(item.file_name || "unnamed"));
+}
+
+function updateSelectionSummary(items) {
+    const selected = getSelectedItems(items);
+    const selectedCount = selected.length;
+    const selectedSize = selected.reduce((sum, item) => sum + (Number(item.size) || 0), 0);
+
+    selectedCountEl.textContent = selectedCount;
+    selectedSizeEl.textContent = selectedCount > 0 ? `~${formatSize(selectedSize)}` : "-";
+
+    if (items.length > 0) {
+        selectAllEl.checked = selectedCount === items.length;
+        selectAllEl.indeterminate = selectedCount > 0 && selectedCount < items.length;
+    } else {
+        selectAllEl.checked = false;
+        selectAllEl.indeterminate = false;
+    }
+
+    downloadSelectedBtn.disabled = selectedCount === 0;
 }
 
 function renderSelected(files) {
@@ -173,7 +241,7 @@ async function loadFiles() {
     if (isLoading) return;
     isLoading = true;
     try {
-        const items = await get_files();
+        const items = await list_files();
         render(items);
     } catch (e) {
         console.error("show_files error:", e);
@@ -188,6 +256,42 @@ async function main() {
     await init();
     renderSelected(selectedFiles);
     await loadFiles();
+
+    selectAllEl.addEventListener("change", () => {
+        if (!Array.isArray(currentItems)) return;
+        if (selectAllEl.checked) {
+            selectedNames = new Set(currentItems.map((item) => item.file_name || "unnamed"));
+        } else {
+            selectedNames = new Set();
+        }
+        listEl.querySelectorAll(".file-check").forEach((checkbox) => {
+            checkbox.checked = selectAllEl.checked;
+        });
+        updateSelectionSummary(currentItems);
+    });
+
+    downloadSelectedBtn.addEventListener("click", async () => {
+        const selected = getSelectedItems(currentItems);
+        if (selected.length === 0) return;
+
+        const originalLabel = downloadSelectedBtn.textContent;
+        downloadSelectedBtn.disabled = true;
+        downloadSelectedBtn.textContent = "Generating...";
+
+        try {
+            const token = await fetchDownloadToken(selected);
+            const url = buildDownloadUrl(`/file/files/${encodeURIComponent(token)}`);
+            showSelectionQr(url);
+        } catch (err) {
+            console.error("download token error:", err);
+            if (selectedLinkEl) {
+                selectedLinkEl.removeAttribute("href");
+            }
+        } finally {
+            downloadSelectedBtn.textContent = originalLabel;
+            downloadSelectedBtn.disabled = getSelectedItems(currentItems).length === 0;
+        }
+    });
 
     inputEl.addEventListener("change", () => {
         const files = Array.from(inputEl.files || []);
