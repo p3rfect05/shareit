@@ -60,7 +60,6 @@ function render(items) {
             <div id="${collapseId}" class="collapse border-top">
                 <div class="qr-box d-flex flex-column align-items-center gap-2">
                     <div class="qr-target"></div>
-                    <div class="small text-muted text-break">${url}</div>
                 </div>
             </div>
         `;

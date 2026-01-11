@@ -1,3 +1,4 @@
+use futures_util::StreamExt;
 use tokio::time::{self, Duration};
 use std::collections::{HashMap};
 use std::path::PathBuf;
@@ -16,7 +17,7 @@ use anyhow::{anyhow, Result};
 use tokio::io::AsyncWriteExt;
 use sanitize_filename::sanitize;
 use serde::Serialize;
-
+use tokio::process::Command;
 
 const TMP_FILE_PREFIX: &str = ".tmp_";
 
@@ -38,6 +39,7 @@ pub async fn get_app(cfg: Config) -> Router {
         .route("/file/{id}", get(download_file))
         .route("/file/upload", post(upload_file))
         .route("/file", get(list_files))
+        .route("/file/files", get(download_dir_zip))
         .route_service("/", get_service(ServeFile::new(index_file)))
         .fallback_service(ServeDir::new(static_dir))
         .layer(DefaultBodyLimit::disable())
@@ -138,7 +140,6 @@ async fn download_file(
     );
 
     Ok((StatusCode::OK, headers, body).into_response())
-
 }
 
 
@@ -193,6 +194,49 @@ async fn upload_file(
     }
 
     Err((StatusCode::BAD_REQUEST, "no file").into_response())
+}
+
+async fn download_dir_zip(
+    State(state): State<AppState>
+) -> Result<Response, Response> {
+    let tempdir = tempfile::tempdir()
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response())?;
+
+    let zip_path = tempdir.path().join("shareit.zip");
+
+    let status = Command::new("zip")
+        .current_dir(&*state.root)
+        .arg("-r")
+        .arg(&zip_path)
+        .arg(".")
+        .status()
+        .await
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response())?;
+
+
+    if !status.success() {
+        return Err((StatusCode::INTERNAL_SERVER_ERROR, "could not zip").into_response())
+    }
+
+    let file = fs::File::open(&zip_path).await
+        .map_err(|_| StatusCode::NOT_FOUND.into_response())?;
+
+    let stream = tokio_util::io::ReaderStream::new(file);
+
+    let stream = stream.map(move |chunk| {
+        _ = &tempdir;
+        chunk
+    });
+
+    let body = axum::body::Body::from_stream(stream);
+
+    let mut headers = HeaderMap::new();
+    headers.insert(
+        header::CONTENT_DISPOSITION,
+        HeaderValue::from_str(&format!("attachment; filename=\"{}\"", "full_share.zip")).unwrap(),
+    );
+
+    Ok((StatusCode::OK, headers, body).into_response())
 }
 
 async fn sync_with_dir(
