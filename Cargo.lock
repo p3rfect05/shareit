@@ -152,6 +152,7 @@ dependencies = [
  "clap",
  "futures-core",
  "futures-util",
+ "percent-encoding",
  "rand",
  "sanitize-filename",
  "serde",

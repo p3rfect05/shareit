@@ -1,6 +1,8 @@
 use bytes::Bytes;
 use futures_util::stream::BoxStream;
 use futures_util::StreamExt;
+use percent_encoding::utf8_percent_encode;
+use percent_encoding::NON_ALPHANUMERIC;
 use tokio::time::{self, Duration};
 use std::collections::{HashMap};
 use std::path::PathBuf;
@@ -305,7 +307,7 @@ async fn download_files_without_token(
     let mut headers = HeaderMap::new();
     headers.insert(
         header::CONTENT_DISPOSITION,
-        HeaderValue::from_str(&format!("attachment; filename=\"{}\"", file_name)).unwrap(),
+        HeaderValue::from_str(&content_disposition_value(file_name)).unwrap(),
     );
 
     Ok((StatusCode::OK, headers, body).into_response())
@@ -343,7 +345,7 @@ async fn download_files_by_token(
     let mut headers = HeaderMap::new();
     headers.insert(
         header::CONTENT_DISPOSITION,
-        HeaderValue::from_str(&format!("attachment; filename=\"{}\"", file_name)).unwrap(),
+        HeaderValue::from_str(&content_disposition_value(file_name)).unwrap(),
     );
 
     Ok((StatusCode::OK, headers, body).into_response())
@@ -429,4 +431,31 @@ fn safe_filename(input: &str) -> Result<String> {
     } else {
         Ok(name.to_string())
     }
+}
+
+fn ascii_fallback_filename(name: &str) -> String {
+    let mut out = String::with_capacity(name.len());
+    for ch in name.chars() {
+        if ch.is_ascii_alphanumeric() || matches!(ch, '.' | '-' | '_' | ' ') {
+            out.push(ch);
+        } else {
+            out.push('_');
+        }
+    }
+
+    let trimmed = out.trim();
+    if trimmed.is_empty() {
+        "download".to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+fn content_disposition_value(file_name: &str) -> String {
+    let fallback = ascii_fallback_filename(file_name);
+    let encoded = utf8_percent_encode(file_name, NON_ALPHANUMERIC).to_string();
+    format!(
+        "attachment; filename=\"{}\"; filename*=UTF-8''{}",
+        fallback, encoded
+    )
 }
