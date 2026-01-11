@@ -71,7 +71,10 @@
                     &middot; Selected: <span id="selected-count">0</span> &middot; Size: <span id="selected-size">-</span>
                 </div>
             </div>
-            <button class="btn btn-primary btn-sm" id="download-selected" type="button" disabled>Download selected</button>
+            <div class="d-flex align-items-center gap-2">
+                <button class="btn btn-primary btn-sm" id="download-selected" type="button" disabled>Download</button>
+                <button class="btn btn-outline-secondary btn-sm" id="show-qr" type="button" disabled>Show QR</button>
+            </div>
         </div>
         <div id="selected-qr" class="collapse border-top">
             <div class="qr-box d-flex flex-column align-items-center gap-2">

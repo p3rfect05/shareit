@@ -7,6 +7,7 @@ const totalSizeEl = document.getElementById("total-size");
 const selectedCountEl = document.getElementById("selected-count");
 const selectedSizeEl = document.getElementById("selected-size");
 const downloadSelectedBtn = document.getElementById("download-selected");
+const showQrBtn = document.getElementById("show-qr");
 const selectedQrCollapseEl = document.getElementById("selected-qr");
 const selectedQrTargetEl = selectedQrCollapseEl?.querySelector(".qr-target");
 const selectedLinkEl = document.getElementById("selected-link");
@@ -49,6 +50,16 @@ async function fetchDownloadToken(selected) {
         throw new Error("Empty token received");
     }
     return token;
+}
+
+async function getSelectionDownloadUrl(selected) {
+    if (selected.length === 1) {
+        const name = selected[0].file_name || "unnamed";
+        return buildDownloadUrl(`/file/${encodeURIComponent(name)}`);
+    }
+
+    const token = await fetchDownloadToken(selected);
+    return buildDownloadUrl(`/file/files/${encodeURIComponent(token)}`);
 }
 
 function showSelectionQr(url) {
@@ -136,13 +147,16 @@ function render(items) {
                 <div class="d-flex align-items-start gap-3">
                     <input class="form-check-input mt-1 file-check" type="checkbox" data-file-name="${name}">
                     <div class="d-flex flex-column gap-1">
-                        <a class="file-name text-decoration-none" href="${url}" download>${name}</a>
+                        <div class="file-name">${name}</div>
                         <div class="file-meta">Size: ${size} &middot; Added: ${modified}</div>
                     </div>
                 </div>
-                <button class="btn btn-outline-secondary btn-sm" type="button" data-bs-toggle="collapse" data-bs-target="#${collapseId}" aria-expanded="false" aria-controls="${collapseId}">
-                    QR code
-                </button>
+                <div class="d-flex align-items-center gap-2">
+                    <button class="btn btn-outline-primary btn-sm file-download" type="button">Download</button>
+                    <button class="btn btn-outline-secondary btn-sm" type="button" data-bs-toggle="collapse" data-bs-target="#${collapseId}" aria-expanded="false" aria-controls="${collapseId}">
+                        QR code
+                    </button>
+                </div>
             </div>
             <div id="${collapseId}" class="collapse border-top">
                 <div class="qr-box d-flex flex-column align-items-center gap-2">
@@ -152,6 +166,13 @@ function render(items) {
         `;
 
         listEl.appendChild(wrapper);
+
+        const downloadBtn = wrapper.querySelector(".file-download");
+        if (downloadBtn) {
+            downloadBtn.addEventListener("click", () => {
+                window.location.href = url;
+            });
+        }
 
         const checkbox = wrapper.querySelector(".file-check");
         if (checkbox) {
@@ -208,7 +229,10 @@ function updateSelectionSummary(items) {
         selectAllEl.indeterminate = false;
     }
 
-    downloadSelectedBtn.disabled = selectedCount === 0;
+    const hasSelection = selectedCount > 0;
+    downloadSelectedBtn.disabled = !hasSelection;
+    showQrBtn.disabled = !hasSelection;
+    downloadSelectedBtn.textContent = selectedCount > 0 ? `Download (${selectedCount})` : "Download";
 }
 
 function renderSelected(files) {
@@ -276,11 +300,33 @@ async function main() {
 
         const originalLabel = downloadSelectedBtn.textContent;
         downloadSelectedBtn.disabled = true;
+        showQrBtn.disabled = true;
         downloadSelectedBtn.textContent = "Generating...";
 
         try {
-            const token = await fetchDownloadToken(selected);
-            const url = buildDownloadUrl(`/file/files/${encodeURIComponent(token)}`);
+            const url = await getSelectionDownloadUrl(selected);
+            window.location.href = url;
+        } catch (err) {
+            console.error("download token error:", err);
+        } finally {
+            downloadSelectedBtn.textContent = originalLabel;
+            const hasSelection = getSelectedItems(currentItems).length > 0;
+            downloadSelectedBtn.disabled = !hasSelection;
+            showQrBtn.disabled = !hasSelection;
+        }
+    });
+
+    showQrBtn.addEventListener("click", async () => {
+        const selected = getSelectedItems(currentItems);
+        if (selected.length === 0) return;
+
+        const originalLabel = showQrBtn.textContent;
+        downloadSelectedBtn.disabled = true;
+        showQrBtn.disabled = true;
+        showQrBtn.textContent = "Generating...";
+
+        try {
+            const url = await getSelectionDownloadUrl(selected);
             showSelectionQr(url);
         } catch (err) {
             console.error("download token error:", err);
@@ -288,8 +334,10 @@ async function main() {
                 selectedLinkEl.removeAttribute("href");
             }
         } finally {
-            downloadSelectedBtn.textContent = originalLabel;
-            downloadSelectedBtn.disabled = getSelectedItems(currentItems).length === 0;
+            showQrBtn.textContent = originalLabel;
+            const hasSelection = getSelectedItems(currentItems).length > 0;
+            downloadSelectedBtn.disabled = !hasSelection;
+            showQrBtn.disabled = !hasSelection;
         }
     });
 
