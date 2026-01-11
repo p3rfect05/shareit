@@ -39,7 +39,7 @@ pub async fn get_app(cfg: Config) -> Router {
         .route("/file/{id}", get(download_file))
         .route("/file/upload", post(upload_file))
         .route("/file", get(list_files))
-        .route("/file/files", get(download_dir_zip))
+        .route("/file/files", post(download_files_zip))
         .route_service("/", get_service(ServeFile::new(index_file)))
         .fallback_service(ServeDir::new(static_dir))
         .layer(DefaultBodyLimit::disable())
@@ -196,9 +196,19 @@ async fn upload_file(
     Err((StatusCode::BAD_REQUEST, "no file").into_response())
 }
 
-async fn download_dir_zip(
-    State(state): State<AppState>
+async fn download_files_zip(
+    State(state): State<AppState>,
+    Json(items): Json<Vec<String>>
 ) -> Result<Response, Response> {
+    {
+        let index = state.index.read().await;
+        for item in items.iter() {
+            if !index.contains_key(item) {
+                return Err(StatusCode::NOT_FOUND.into_response())
+            }
+        }
+    }
+
     let tempdir = tempfile::tempdir()
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response())?;
 
@@ -208,7 +218,7 @@ async fn download_dir_zip(
         .current_dir(&*state.root)
         .arg("-r")
         .arg(&zip_path)
-        .arg(".")
+        .arg(items.join(" "))
         .status()
         .await
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response())?;

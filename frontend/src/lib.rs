@@ -12,7 +12,7 @@ struct FileItem {
 }
 
 #[wasm_bindgen]
-pub async fn get_files() -> Result<JsValue, JsValue>{
+pub async fn list_files() -> Result<JsValue, JsValue>{
     let items: Vec<FileItem> = Request::get("/file")
         .send()
         .await
@@ -43,5 +43,4 @@ pub async fn post_file(file: File) -> Result<(), JsValue>{
         .map_err(|e| JsValue::from_str(&e.to_string()))?;
 
     Ok(())
-
 }

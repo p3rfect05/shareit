@@ -1,6 +1,7 @@
 import init, { get_files, post_file } from "./pkg/frontend.js";
 
 const listEl = document.getElementById("list");
+const downloadAllEl = document.getElementById("download-all");
 const emptyEl = document.getElementById("empty");
 const inputEl = document.getElementById("file-input");
 const uploadBtn = document.getElementById("upload-btn");
@@ -8,6 +9,16 @@ const selectedListEl = document.getElementById("selected-list");
 const uploadStatusEl = document.getElementById("upload-status");
 let isLoading = false;
 let selectedFiles = [];
+const DOWNLOAD_HOST = "alexander.local";
+
+function buildDownloadUrl(path) {
+    const base = new URL(window.location.href);
+    base.hostname = DOWNLOAD_HOST;
+    base.pathname = path;
+    base.search = "";
+    base.hash = "";
+    return base.toString();
+}
 
 function formatSize(bytes) {
     if (!Number.isFinite(bytes)) return "-";
@@ -23,12 +34,13 @@ function formatSize(bytes) {
 
 function render(items) {
     const openNames = new Set(
-        Array.from(listEl.querySelectorAll(".collapse.show"))
+        Array.from(document.querySelectorAll(".collapse.show"))
             .map((el) => el.closest("[data-file-name]")?.dataset.fileName)
             .filter(Boolean)
     );
 
     listEl.innerHTML = "";
+    downloadAllEl.innerHTML = "";
 
     if (!Array.isArray(items) || items.length === 0) {
         emptyEl.classList.remove("d-none");
@@ -37,11 +49,57 @@ function render(items) {
 
     emptyEl.classList.add("d-none");
 
+    const allWrapper = document.createElement("div");
+    const allName = `Download all files (${items.length})`;
+    const allPath = "/file/files";
+    const allUrl = buildDownloadUrl(allPath);
+    const allCollapseId = "qr-all-files";
+    const totalSize = items.reduce((sum, item) => sum + (Number(item.size) || 0), 0);
+    const totalSizeLabel = formatSize(totalSize);
+    allWrapper.className = "file-item bg-white shadow-sm";
+    allWrapper.dataset.fileName = "__all__";
+    allWrapper.innerHTML = `
+        <div class="d-flex flex-column flex-md-row align-items-start align-items-md-center justify-content-between p-3 gap-3">
+            <div class="d-flex flex-column gap-1">
+                <a class="file-name text-decoration-none" href="${allUrl}" download>${allName}</a>
+                <div class="file-meta">Size: ~${totalSizeLabel} &middot; Zip archive of the shared folder.</div>
+            </div>
+            <button class="btn btn-outline-secondary btn-sm" type="button" data-bs-toggle="collapse" data-bs-target="#${allCollapseId}" aria-expanded="false" aria-controls="${allCollapseId}">
+                QR code
+            </button>
+        </div>
+        <div id="${allCollapseId}" class="collapse border-top">
+            <div class="qr-box d-flex flex-column align-items-center gap-2">
+                <div class="qr-target"></div>
+            </div>
+        </div>
+    `;
+
+    downloadAllEl.appendChild(allWrapper);
+
+    const allQrTarget = allWrapper.querySelector(".qr-target");
+    if (window.QRCode && allQrTarget) {
+        new QRCode(allQrTarget, {
+            text: allUrl,
+            width: 160,
+            height: 160,
+        });
+    }
+
+    if (openNames.has("__all__")) {
+        const collapseEl = allWrapper.querySelector(`#${allCollapseId}`);
+        if (collapseEl && window.bootstrap?.Collapse) {
+            const instance = window.bootstrap.Collapse.getOrCreateInstance(collapseEl, { toggle: false });
+            instance.show();
+        }
+    }
+
     items.forEach((item, idx) => {
         const name = item.file_name || "unnamed";
         const size = formatSize(item.size);
         const modified = item.modified_at || "-";
-        const url = `/file/${encodeURIComponent(name)}`;
+        const path = `/file/${encodeURIComponent(name)}`;
+        const url = buildDownloadUrl(path);
         const collapseId = `qr-${idx}`;
 
         const wrapper = document.createElement("div");
@@ -69,7 +127,7 @@ function render(items) {
         const qrTarget = wrapper.querySelector(".qr-target");
         if (window.QRCode && qrTarget) {
             new QRCode(qrTarget, {
-                text: window.location.origin + url,
+                text: url,
                 width: 160,
                 height: 160,
             });
