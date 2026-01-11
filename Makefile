@@ -12,7 +12,7 @@ build_back:
 build:
 	make build_front && make build_back
 run:
-	./target/release/backend $(folder)
+	./target/release/backend $(folder) --port $(port)
 
 
 

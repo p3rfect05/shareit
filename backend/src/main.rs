@@ -12,7 +12,9 @@ struct CliArgs {
     #[arg(help="Working directory", value_name="FOLDER")]
     root: PathBuf,
     #[arg(long, short='p', value_name="MS", help="Frequency of directory polling for new files", default_value_t = 1000)]
-    poll_ms: u64
+    poll_ms: u64,
+    #[arg(long, value_name="PORT", help="Port that application will be listening on", required = true)]
+    port: u16
 }
 
 #[tokio::main]
@@ -34,7 +36,7 @@ async fn main() -> Result<()>{
     }).await;
 
     // run it
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:3000")
+    let listener = tokio::net::TcpListener::bind(("0.0.0.0", args.port))
         .await?;
     tracing::debug!("listening on {}, folder using: {}", listener.local_addr().unwrap(), args.root.display());
     axum::serve(listener, app).await?;
