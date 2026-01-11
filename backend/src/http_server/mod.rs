@@ -1,3 +1,5 @@
+use bytes::Bytes;
+use futures_util::stream::BoxStream;
 use futures_util::StreamExt;
 use tokio::time::{self, Duration};
 use std::collections::{HashMap};
@@ -133,7 +135,7 @@ async fn upload_file(
         let path = state.root.join(&name);
         let tmp = state.root.join(format!("{}{}", TMP_FILE_PREFIX, name));
 
-        let mut f = fs::File::create(&tmp).await
+        let mut f = File::create(&tmp).await
             .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())?;
 
         while let Ok(Some(chunk)) = field.chunk().await {
@@ -208,17 +210,23 @@ async fn get_download_token(
 }
 
 
-async fn get_single_file_stream(file: &str, root: Arc<PathBuf>) -> Result<ReaderStream<File>> {
+async fn get_single_file_stream(
+    file: &str,
+    root: Arc<PathBuf>,
+) -> Result<BoxStream<'static, Result<Bytes, std::io::Error>>> {
     let path = root.join(file);
 
     let file = File::open(&path).await?;
 
     let stream = ReaderStream::new(file);
 
-    Ok(stream)
+    Ok(Box::pin(stream))
 }
 
-async fn get_zip_file_stream(files: Vec<String>, root: Arc<PathBuf>) -> Result<ReaderStream<File>>  {
+async fn get_zip_file_stream(
+    files: Vec<String>,
+    root: Arc<PathBuf>,
+) -> Result<BoxStream<'static, Result<Bytes, std::io::Error>>> {
     let tempdir = tempfile::tempdir()?;
 
     let zip_path = tempdir.path().join("shareit.zip");
@@ -240,14 +248,12 @@ async fn get_zip_file_stream(files: Vec<String>, root: Arc<PathBuf>) -> Result<R
 
     let file = File::open(&zip_path).await?;
 
-    let stream = ReaderStream::new(file);
-
-    let stream = stream.map(move |chunk| {
+    let stream = ReaderStream::new(file).map(move |chunk| {
         _ = &tempdir;
         chunk
     });
 
-    Ok(stream)
+    Ok(Box::pin(stream))
 }
 
 async fn download_files_by_token(
@@ -366,4 +372,3 @@ fn safe_filename(input: &str) -> Result<String> {
         Ok(name.to_string())
     }
 }
-
