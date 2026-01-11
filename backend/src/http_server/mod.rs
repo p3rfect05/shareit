@@ -14,7 +14,6 @@ use axum::routing::{get, get_service, post};
 use tower_http::limit::RequestBodyLimitLayer;
 use chrono::{DateTime, Utc};
 use tokio::sync::RwLock;
-use tokio::fs;
 use anyhow::{anyhow, Result};
 use tokio::io::AsyncWriteExt;
 use sanitize_filename::sanitize;
@@ -45,6 +44,7 @@ pub async fn get_app(cfg: Config) -> Router {
         .route("/file", get(list_files))
         .route("/file/files/{token}", get(download_files_by_token))
         .route("/get_download_token", post(get_download_token))
+        .route("/file/files", post(download_files_without_token))
         .route_service("/", get_service(ServeFile::new(index_file)))
         .fallback_service(ServeDir::new(static_dir))
         .layer(DefaultBodyLimit::disable())
@@ -183,6 +183,17 @@ fn random_token(len: usize) -> String {
         })
         .collect()
 }
+
+fn get_safe_files(files: Vec<String>, ) -> Result<Vec<String>>{
+    let mut safe_files = Vec::new();
+    for file in files.iter().map(|item| safe_filename(item)) {
+        let safe_file = file?;
+
+        safe_files.push(safe_file);
+    }
+
+    Ok(safe_files)
+}
 async fn get_download_token(
     State(state): State<AppState>,
     Json(files): Json<Vec<String>>
@@ -193,10 +204,11 @@ async fn get_download_token(
 
     let index = state.index.read().await;
 
-    for file in files.iter().map(|item| safe_filename(item)) {
-        let file = file.map_err(|_| {StatusCode::NOT_FOUND.into_response()})?;
+    let files = get_safe_files(files)
+        .map_err(|_| StatusCode::NOT_FOUND.into_response())?;
 
-        if !index.contains_key(&file) {
+    for file in files.iter() {
+        if !index.contains_key(file) {
             return Err(StatusCode::NOT_FOUND.into_response())
         }
     }
@@ -256,6 +268,49 @@ async fn get_zip_file_stream(
     Ok(Box::pin(stream))
 }
 
+async fn download_files_without_token(
+    State(state): State<AppState>,
+    Json(files): Json<Vec<String>>
+) -> Result<Response, Response>{
+    if files.len() == 0{
+        return Err(StatusCode::NOT_FOUND.into_response())
+    }
+
+    let index = state.index.read().await;
+
+    let files = get_safe_files(files)
+        .map_err(|_| StatusCode::NOT_FOUND.into_response())?;
+
+    for file in files.iter() {
+        if !index.contains_key(file) {
+            return Err(StatusCode::NOT_FOUND.into_response())
+        }
+    }
+
+    let stream;
+    let file_name;
+
+    if files.len() == 1 {
+        stream = get_single_file_stream(&files[0], state.root).await
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())?;
+        file_name = files[0].as_str();
+    } else {
+        stream = get_zip_file_stream(files, state.root).await
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())?;
+        file_name= "full_share.zip";
+    }
+
+    let body = axum::body::Body::from_stream(stream);
+
+    let mut headers = HeaderMap::new();
+    headers.insert(
+        header::CONTENT_DISPOSITION,
+        HeaderValue::from_str(&format!("attachment; filename=\"{}\"", file_name)).unwrap(),
+    );
+
+    Ok((StatusCode::OK, headers, body).into_response())
+
+}
 async fn download_files_by_token(
     State(state): State<AppState>,
     Path(token): Path<String>
@@ -271,13 +326,16 @@ async fn download_files_by_token(
     }
 
     let stream;
+    let file_name;
 
     if files.len() == 1 {
         stream = get_single_file_stream(&files[0], state.root).await
             .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())?;
+        file_name = files[0].as_str();
     } else {
         stream = get_zip_file_stream(files, state.root).await
             .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())?;
+        file_name = "full_share.zip";
     }
 
     let body = axum::body::Body::from_stream(stream);
@@ -285,7 +343,7 @@ async fn download_files_by_token(
     let mut headers = HeaderMap::new();
     headers.insert(
         header::CONTENT_DISPOSITION,
-        HeaderValue::from_str(&format!("attachment; filename=\"{}\"", "full_share.zip")).unwrap(),
+        HeaderValue::from_str(&format!("attachment; filename=\"{}\"", file_name)).unwrap(),
     );
 
     Ok((StatusCode::OK, headers, body).into_response())

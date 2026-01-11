@@ -10,7 +10,6 @@ const downloadSelectedBtn = document.getElementById("download-selected");
 const showQrBtn = document.getElementById("show-qr");
 const selectedQrCollapseEl = document.getElementById("selected-qr");
 const selectedQrTargetEl = selectedQrCollapseEl?.querySelector(".qr-target");
-const selectedLinkEl = document.getElementById("selected-link");
 const emptyEl = document.getElementById("empty");
 const inputEl = document.getElementById("file-input");
 const uploadBtn = document.getElementById("upload-btn");
@@ -31,14 +30,13 @@ function buildDownloadUrl(path) {
     return base.toString();
 }
 
-async function fetchDownloadToken(selected) {
-    const files = selected.map((item) => item.file_name || "unnamed");
+async function fetchDownloadToken(fileNames) {
     const response = await fetch(buildDownloadUrl("/get_download_token"), {
         method: "POST",
         headers: {
             "Content-Type": "application/json",
         },
-        body: JSON.stringify(files),
+        body: JSON.stringify(fileNames),
     });
 
     if (!response.ok) {
@@ -52,34 +50,28 @@ async function fetchDownloadToken(selected) {
     return token;
 }
 
-async function getSelectionDownloadUrl(selected) {
-    if (selected.length === 1) {
-        const name = selected[0].file_name || "unnamed";
-        return buildDownloadUrl(`/file/${encodeURIComponent(name)}`);
-    }
-
-    const token = await fetchDownloadToken(selected);
+async function getTokenDownloadUrl(fileNames) {
+    const token = await fetchDownloadToken(fileNames);
     return buildDownloadUrl(`/file/files/${encodeURIComponent(token)}`);
 }
 
+function renderQr(targetEl, url) {
+    if (!targetEl || !window.QRCode) return;
+    targetEl.innerHTML = "";
+    try {
+        new QRCode(targetEl, {
+            text: url,
+            width: 160,
+            height: 160,
+        });
+    } catch (err) {
+        targetEl.textContent = "QR code too large.";
+        console.error("qr error:", err);
+    }
+}
+
 function showSelectionQr(url) {
-    if (selectedLinkEl) {
-        selectedLinkEl.href = url;
-    }
-    console.log("qr", url)
-    if (selectedQrTargetEl && window.QRCode) {
-        selectedQrTargetEl.innerHTML = "";
-        try {
-            new QRCode(selectedQrTargetEl, {
-                text: url,
-                width: 160,
-                height: 160,
-            });
-        } catch (err) {
-            selectedQrTargetEl.textContent = "QR code too large.";
-            console.error("qr error:", err);
-        }
-    }
+    renderQr(selectedQrTargetEl, url);
     if (selectedQrCollapseEl) {
         if (window.bootstrap?.Collapse) {
             const instance = window.bootstrap.Collapse.getOrCreateInstance(selectedQrCollapseEl, { toggle: false });
@@ -88,6 +80,56 @@ function showSelectionQr(url) {
             selectedQrCollapseEl.classList.add("show");
         }
     }
+}
+
+function getDownloadFilename(headers, fallbackName) {
+    const disposition = headers.get("content-disposition");
+    if (disposition) {
+        const utfMatch = disposition.match(/filename\*=UTF-8''([^;]+)/i);
+        if (utfMatch?.[1]) {
+            try {
+                return decodeURIComponent(utfMatch[1]);
+            } catch {
+                return utfMatch[1];
+            }
+        }
+        const match = disposition.match(/filename="?([^\";]+)"?/i);
+        if (match?.[1]) {
+            return match[1];
+        }
+    }
+    return fallbackName;
+}
+
+function triggerDownload(blob, filename) {
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = filename || "download";
+    link.rel = "noopener";
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+async function downloadFilesWithoutToken(fileNames) {
+    const response = await fetch(buildDownloadUrl("/file/files"), {
+        method: "POST",
+        headers: {
+            "Content-Type": "application/json",
+        },
+        body: JSON.stringify(fileNames),
+    });
+
+    if (!response.ok) {
+        throw new Error(`Download failed: ${response.status}`);
+    }
+
+    const blob = await response.blob();
+    const fallbackName = fileNames.length === 1 ? fileNames[0] : "full_share.zip";
+    const filename = getDownloadFilename(response.headers, fallbackName);
+    triggerDownload(blob, filename);
 }
 
 function formatSize(bytes) {
@@ -135,8 +177,6 @@ function render(items) {
         const name = item.file_name || "unnamed";
         const size = formatSize(item.size);
         const modified = item.modified_at || "-";
-        const path = `/file/${encodeURIComponent(name)}`;
-        const url = buildDownloadUrl(path);
         const collapseId = `qr-${idx}`;
 
         const wrapper = document.createElement("div");
@@ -153,7 +193,7 @@ function render(items) {
                 </div>
                 <div class="d-flex align-items-center gap-2">
                     <button class="btn btn-outline-primary btn-sm file-download" type="button">Download</button>
-                    <button class="btn btn-outline-secondary btn-sm" type="button" data-bs-toggle="collapse" data-bs-target="#${collapseId}" aria-expanded="false" aria-controls="${collapseId}">
+                    <button class="btn btn-outline-secondary btn-sm file-qr" type="button" data-bs-toggle="collapse" data-bs-target="#${collapseId}" aria-expanded="false" aria-controls="${collapseId}">
                         QR code
                     </button>
                 </div>
@@ -169,8 +209,15 @@ function render(items) {
 
         const downloadBtn = wrapper.querySelector(".file-download");
         if (downloadBtn) {
-            downloadBtn.addEventListener("click", () => {
-                window.location.href = url;
+            downloadBtn.addEventListener("click", async () => {
+                downloadBtn.disabled = true;
+                try {
+                    await downloadFilesWithoutToken([name]);
+                } catch (err) {
+                    console.error("download error:", err);
+                } finally {
+                    downloadBtn.disabled = false;
+                }
             });
         }
 
@@ -188,11 +235,17 @@ function render(items) {
         }
 
         const qrTarget = wrapper.querySelector(".qr-target");
-        if (window.QRCode && qrTarget) {
-            new QRCode(qrTarget, {
-                text: url,
-                width: 160,
-                height: 160,
+        const qrBtn = wrapper.querySelector(".file-qr");
+        if (qrTarget && qrBtn) {
+            qrBtn.addEventListener("click", async () => {
+                qrTarget.textContent = "Generating...";
+                try {
+                    const url = await getTokenDownloadUrl([name]);
+                    renderQr(qrTarget, url);
+                } catch (err) {
+                    console.error("qr token error:", err);
+                    qrTarget.textContent = "Failed to generate QR.";
+                }
             });
         }
 
@@ -301,13 +354,13 @@ async function main() {
         const originalLabel = downloadSelectedBtn.textContent;
         downloadSelectedBtn.disabled = true;
         showQrBtn.disabled = true;
-        downloadSelectedBtn.textContent = "Generating...";
+        downloadSelectedBtn.textContent = "Downloading...";
 
         try {
-            const url = await getSelectionDownloadUrl(selected);
-            window.location.href = url;
+            const fileNames = selected.map((item) => item.file_name || "unnamed");
+            await downloadFilesWithoutToken(fileNames);
         } catch (err) {
-            console.error("download token error:", err);
+            console.error("download error:", err);
         } finally {
             downloadSelectedBtn.textContent = originalLabel;
             const hasSelection = getSelectedItems(currentItems).length > 0;
@@ -326,12 +379,13 @@ async function main() {
         showQrBtn.textContent = "Generating...";
 
         try {
-            const url = await getSelectionDownloadUrl(selected);
+            const fileNames = selected.map((item) => item.file_name || "unnamed");
+            const url = await getTokenDownloadUrl(fileNames);
             showSelectionQr(url);
         } catch (err) {
             console.error("download token error:", err);
-            if (selectedLinkEl) {
-                selectedLinkEl.removeAttribute("href");
+            if (selectedQrTargetEl) {
+                selectedQrTargetEl.textContent = "Failed to generate QR.";
             }
         } finally {
             showQrBtn.textContent = originalLabel;
