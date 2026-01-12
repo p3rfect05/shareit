@@ -8,11 +8,11 @@ build_front:
 	cargo build -p frontend --target wasm32-unknown-unknown --release && make build_wasm
 
 build_back:
-	cargo build --release -p backend
+	cargo build --release -p shareit
 build:
 	make build_front && make build_back
 run:
-	./target/release/backend $(folder) --port $(port)
+	./target/release/shareit $(folder) --port $(port)
 
 
 

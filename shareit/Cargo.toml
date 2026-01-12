@@ -1,5 +1,5 @@
 [package]
-name = "backend"
+name = "shareit"
 version = "0.1.0"
 edition = "2024"
 
@@ -19,6 +19,5 @@ sanitize-filename = "0.7.0-beta"
 tempfile = "3.24.0"
 futures-util = "0.3.31"
 rand = "0.10.0-rc.6"
-futures-core = "0.3.31"
 bytes = "1.11.0"
 percent-encoding = "2.3.1"
