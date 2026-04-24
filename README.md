@@ -2,7 +2,7 @@
 
 ShareIt is a small local-network file sharing service. Run it on one device, open the web page from another device on the same Wi-Fi or LAN, and move files between them without uploading anything to a third-party server.
 
-![ShareIt screenshot placeholder](docs/screenshot-placeholder.png)
+![Demo](assets/demo.png)
 
 ## Why It Exists
 
