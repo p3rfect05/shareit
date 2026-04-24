@@ -15,23 +15,82 @@ const inputEl = document.getElementById("file-input");
 const uploadBtn = document.getElementById("upload-btn");
 const selectedListEl = document.getElementById("selected-list");
 const uploadStatusEl = document.getElementById("upload-status");
+const qrOriginInputEl = document.getElementById("qr-origin");
+const qrOriginHelpEl = document.getElementById("qr-origin-help");
 let isLoading = false;
 let selectedFiles = [];
 let selectedNames = new Set();
 let currentItems = [];
-const DOWNLOAD_HOST = "alexander.local";
+const QR_ORIGIN_STORAGE_KEY = "shareit.qrOrigin";
 
-function buildDownloadUrl(path) {
-    const base = new URL(window.location.href);
-    base.hostname = DOWNLOAD_HOST;
-    base.pathname = path;
-    base.search = "";
-    base.hash = "";
-    return base.toString();
+function isLoopbackHost(hostname) {
+    return hostname === "localhost" || hostname === "127.0.0.1" || hostname === "::1";
+}
+
+function normalizeOrigin(value) {
+    const trimmed = (value || "").trim().replace(/\/+$/, "");
+    if (!trimmed) return "";
+
+    const rawUrl = /^https?:\/\//i.test(trimmed)
+        ? trimmed
+        : `${window.location.protocol}//${trimmed}`;
+
+    try {
+        const origin = new URL(rawUrl).origin;
+        return origin === "null" ? "" : origin;
+    } catch {
+        return "";
+    }
+}
+
+function getQrOrigin() {
+    return normalizeOrigin(qrOriginInputEl?.value) || window.location.origin;
+}
+
+function initQrOriginInput() {
+    if (!qrOriginInputEl) return;
+
+    const savedOrigin = localStorage.getItem(QR_ORIGIN_STORAGE_KEY);
+    qrOriginInputEl.value = savedOrigin || window.location.origin;
+    updateQrOriginHelp();
+
+    qrOriginInputEl.addEventListener("change", () => {
+        const origin = getQrOrigin();
+        qrOriginInputEl.value = origin;
+        localStorage.setItem(QR_ORIGIN_STORAGE_KEY, origin);
+        updateQrOriginHelp();
+    });
+}
+
+function updateQrOriginHelp() {
+    if (!qrOriginHelpEl) return;
+
+    const origin = getQrOrigin();
+    let hostname = "";
+    try {
+        hostname = new URL(origin).hostname;
+    } catch {
+        qrOriginHelpEl.textContent = "Use an address that other devices can open.";
+        return;
+    }
+
+    if (isLoopbackHost(hostname)) {
+        qrOriginHelpEl.textContent = "For phone QR codes, replace localhost with this computer's LAN address, for example http://alexander.local:<port>.";
+    } else {
+        qrOriginHelpEl.textContent = "QR codes will use this address.";
+    }
+}
+
+function buildPublicUrl(path) {
+    return new URL(path, `${getQrOrigin()}/`).toString();
+}
+
+function buildLocalUrl(path) {
+    return new URL(path, window.location.origin).toString();
 }
 
 async function fetchDownloadToken(fileNames) {
-    const response = await fetch(buildDownloadUrl("/get_download_token"), {
+    const response = await fetch("/get_download_token", {
         method: "POST",
         headers: {
             "Content-Type": "application/json",
@@ -50,9 +109,10 @@ async function fetchDownloadToken(fileNames) {
     return token;
 }
 
-async function getTokenDownloadUrl(fileNames) {
+async function getTokenDownloadUrl(fileNames, { publicUrl = true } = {}) {
     const token = await fetchDownloadToken(fileNames);
-    return buildDownloadUrl(`/file/files/${encodeURIComponent(token)}`);
+    const path = `/file/files/${encodeURIComponent(token)}`;
+    return publicUrl ? buildPublicUrl(path) : buildLocalUrl(path);
 }
 
 function renderQr(targetEl, url) {
@@ -82,54 +142,9 @@ function showSelectionQr(url) {
     }
 }
 
-function getDownloadFilename(headers, fallbackName) {
-    const disposition = headers.get("content-disposition");
-    if (disposition) {
-        const utfMatch = disposition.match(/filename\*=UTF-8''([^;]+)/i);
-        if (utfMatch?.[1]) {
-            try {
-                return decodeURIComponent(utfMatch[1]);
-            } catch {
-                return utfMatch[1];
-            }
-        }
-        const match = disposition.match(/filename="?([^\";]+)"?/i);
-        if (match?.[1]) {
-            return match[1];
-        }
-    }
-    return fallbackName;
-}
-
-function triggerDownload(blob, filename) {
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = filename || "download";
-    link.rel = "noopener";
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
-
-async function downloadFilesWithoutToken(fileNames) {
-    const response = await fetch(buildDownloadUrl("/file/files"), {
-        method: "POST",
-        headers: {
-            "Content-Type": "application/json",
-        },
-        body: JSON.stringify(fileNames),
-    });
-
-    if (!response.ok) {
-        throw new Error(`Download failed: ${response.status}`);
-    }
-
-    const blob = await response.blob();
-    const fallbackName = fileNames.length === 1 ? fileNames[0] : "full_share.zip";
-    const filename = getDownloadFilename(response.headers, fallbackName);
-    triggerDownload(blob, filename);
+async function downloadFiles(fileNames) {
+    const url = await getTokenDownloadUrl(fileNames, { publicUrl: false });
+    window.location.assign(url);
 }
 
 function formatSize(bytes) {
@@ -212,7 +227,7 @@ function render(items) {
             downloadBtn.addEventListener("click", async () => {
                 downloadBtn.disabled = true;
                 try {
-                    await downloadFilesWithoutToken([name]);
+                    await downloadFiles([name]);
                 } catch (err) {
                     console.error("download error:", err);
                 } finally {
@@ -331,6 +346,7 @@ async function loadFiles() {
 
 async function main() {
     await init();
+    initQrOriginInput();
     renderSelected(selectedFiles);
     await loadFiles();
 
@@ -358,7 +374,7 @@ async function main() {
 
         try {
             const fileNames = selected.map((item) => item.file_name || "unnamed");
-            await downloadFilesWithoutToken(fileNames);
+            await downloadFiles(fileNames);
         } catch (err) {
             console.error("download error:", err);
         } finally {
